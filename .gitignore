@@ -1,5 +1,6 @@
 # IDE Files
 .vscode/
+.agents/
 
 # Secret Keys
 .env
