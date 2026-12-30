@@ -120,17 +120,28 @@
   function load() {
     if (catalogPromise) return catalogPromise;
 
-    const fromSnapshot =
-      global.SiteData && typeof global.SiteData.images === "function"
-        ? global.SiteData.images()
+    const catalogRequest = fetchCatalogFile();
+    const profileRequest =
+      global.SiteData && typeof global.SiteData.profile === "function"
+        ? global.SiteData.profile().catch(() => null)
         : Promise.resolve(null);
 
-    catalogPromise = fromSnapshot
-      .then((images) => {
-        if (images && Object.keys(images).length) return images;
-        return fetchCatalogFile();
+    catalogPromise = Promise.all([catalogRequest, profileRequest])
+      .then(([images, profile]) => {
+        const entry = images.profilePicture || images.profile;
+        if (entry && profile?.avatarUrl) {
+          const source = { src: profile.avatarUrl, type: "image/png" };
+          entry.sources = [
+            ...entry.sources.filter((item) =>
+              !/avatars\.githubusercontent\.com|blob\.vercel-storage\.com/.test(item.src),
+            ),
+            source,
+          ];
+          entry.fallback = source;
+          entry.render = entry.sources.length > 1 ? "picture" : "img";
+        }
+        return images;
       })
-      .catch(() => fetchCatalogFile())
       .catch((error) => {
         console.warn(`[site-images] Catalogo indisponivel: ${error.message}`);
         return {};

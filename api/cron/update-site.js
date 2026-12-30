@@ -2,13 +2,8 @@
 //
 // Cron da Vercel (configurado em vercel.json).
 //
-// Funcao: "aquecer" o cache da CDN chamando /api/site-data. O TTL de 23 horas
-// deixa o cache expirado antes da agenda diaria; a Vercel regenera o snapshot e
-// os visitantes recebem o JSON pronto, sem consultar o GitHub no navegador.
+// Aquecemos os endpoints leve (perfil/tema) e completo uma vez por semana.
 //
-// O agendamento diario existente tambem atualiza o snapshot quando nao ha
-// visitantes; stale-while-revalidate mantem a versao anterior disponivel durante
-// a regeneracao.
 export default async function handler(req, res) {
   // A Vercel envia "Authorization: Bearer $CRON_SECRET" quando a variavel existe.
   const cronSecret = process.env.CRON_SECRET;
@@ -25,20 +20,29 @@ export default async function handler(req, res) {
     String(host || ""),
   );
   const protocol = isLocalHost ? "http" : "https";
-  const target = `${protocol}://${host}/api/site-data?owner=${encodeURIComponent(owner)}`;
+  const base = `${protocol}://${host}`;
+  const targets = [
+    `${base}/api/profile-theme?owner=${encodeURIComponent(owner)}`,
+    `${base}/api/site-data?owner=${encodeURIComponent(owner)}`,
+  ];
 
   try {
     const started = Date.now();
-    const response = await fetch(target, {
-      headers: { Accept: "application/json" },
-      cache: "no-store",
-    });
-    const data = await response.json().catch(() => null);
+    const results = await Promise.all(targets.map(async (target) => {
+      const response = await fetch(target, {
+        headers: { Accept: "application/json" },
+      });
+      const data = await response.json().catch(() => null);
+      return { target, response, data };
+    }));
+    const [profileResult, siteResult] = results;
+    const data = siteResult.data;
 
     return res.status(200).json({
-      success: response.ok && !(data && data.__siteDataError),
-      target,
-      status: response.status,
+      success: results.every(({ response, data: resultData }) => response.ok &&
+        !(resultData && (resultData.__siteDataError || resultData.__profileThemeError))),
+      targets,
+      status: siteResult.response.status,
       durationMs: Date.now() - started,
       generatedAt: data?.generatedAt || null,
       repos: Array.isArray(data?.repos) ? data.repos.length : 0,
@@ -48,14 +52,15 @@ export default async function handler(req, res) {
         : 0,
       technologies: data?.technologies?.count || 0,
       themeComputed: Boolean(data?.theme?.computed),
+      profileThemeComputed: Boolean(profileResult.data?.theme?.computed),
       partial: Boolean(data?.partial),
       warnings: data?.warnings || [],
-      cache: response.headers.get("x-vercel-cache") || null,
+      cache: siteResult.response.headers.get("x-vercel-cache") || null,
     });
   } catch (error) {
     return res.status(500).json({
       success: false,
-      target,
+      targets,
       error: error?.message || "Erro inesperado ao aquecer o cache",
     });
   }

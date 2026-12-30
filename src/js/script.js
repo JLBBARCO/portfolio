@@ -286,6 +286,10 @@ function fetchJsonWithFallback(path) {
 }
 
 document.addEventListener('DOMContentLoaded', () => {
+    // A paleta vem da requisicao leve e pode ser aplicada antes do snapshot
+    // de projetos terminar de carregar.
+    applyServerTheme();
+
     function bindDynamicHeaderControls() {
         const menuButton = document.getElementById('menu-button');
         if (menuButton && !menuButton.dataset.boundToggle) {
@@ -974,8 +978,8 @@ function setCSSVariables(color) {
 }
 
 /**
- * Aplica o tema JA CALCULADO no servidor (snapshot.theme), que analisa a
- * imagem de perfil de hora em hora. Retorna true quando conseguiu aplicar.
+ * Aplica o tema calculado pelo endpoint leve de perfil. Retorna true quando
+ * conseguiu aplicar a paleta.
  */
 function applyServerTheme() {
     if (!window.SiteData || typeof window.SiteData.theme !== 'function') {

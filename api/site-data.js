@@ -4,28 +4,27 @@
 // dinamico do portfolio em uma execucao:
 //
 //   - perfil do GitHub (nome, bio, avatar);
-//   - cor media da imagem de perfil -> paleta de tema (claro/escuro);
+//   - imagens dos projetos salvas no Vercel Blob;
 //   - cards de projetos prontos (tecnologias, datas, links, imagem resolvida);
 //   - tecnologias agrupadas por stack;
 //   - catalogo de imagens fixas (src/json/areas/images.json).
 //
 // Cache na CDN da Vercel:
 //
-//   Cache-Control: public, s-maxage=82800, stale-while-revalidate=604800
+//   Cache-Control: public, s-maxage=604700, stale-while-revalidate=604800
 //
 // Consequencia pratica:
-//   - O cron diario aquece a CDN; o TTL de 23 horas permite a revalidacao diaria
-//     mesmo sem visitantes e impede consultas a cada carregamento da pagina.
+//   - O cron semanal aquece a CDN e os Blobs antes dos visitantes.
 //   - Todos os visitantes leem a resposta pronta da CDN: requisicoes ilimitadas
 //     sem consumir o rate limit do GitHub e sem calculos no navegador.
 //   - Se o GitHub falhar, `stale-while-revalidate` mantem a ultima versao boa
 //     servindo por ate 7 dias.
 import { buildSiteSnapshot } from "../lib/site-snapshot.js";
+import { storeRemoteImage } from "../lib/vercel-storage.js";
 
-// 23 horas: o cron Vercel roda diariamente à meia-noite UTC e encontra o cache
-// expirado mesmo com pequenas diferencas no horario de geracao do snapshot.
-const ONE_DAY_SECONDS = 23 * 60 * 60;
-const ONE_WEEK_SECONDS = 604800;
+// O TTL fica 100 segundos abaixo do intervalo semanal para o cron encontrar
+// os caches expirados antes de gerar os novos snapshots.
+const ONE_WEEK_SECONDS = 604700;
 
 export default async function handler(req, res) {
   const owner = req.query?.owner || process.env.GITHUB_USERNAME || "JLBBARCO";
@@ -38,11 +37,34 @@ export default async function handler(req, res) {
       token: process.env.GITHUB_TOKEN,
     });
 
+    // Persist the selected project previews so visitors load them from Vercel
+    // Blob instead of GitHub raw or the screenshot provider.
+    await Promise.all(
+      (snapshot.projects?.cards || []).map(async (card) => {
+        if (!card.image) return;
+        const blobUrl = await storeRemoteImage(
+          card.image,
+          `github/projects/${owner}/${card.id || card.repoName || "project"}`,
+        );
+        if (blobUrl) {
+          card.image = blobUrl;
+          card.imageMobile = blobUrl;
+        }
+      }),
+    );
+    snapshot.projectImages = (snapshot.projects?.cards || []).map((card) => ({
+      repoName: card.repoName || card.id,
+      image: card.image || "",
+      imageMobile: card.imageMobile || card.image || "",
+      imageType: card.imageType || "",
+      imageSource: card.imageSource || "",
+    }));
+
     res.setHeader(
       "Cache-Control",
-      `public, s-maxage=${ONE_DAY_SECONDS}, stale-while-revalidate=${ONE_WEEK_SECONDS}`,
+      `public, s-maxage=${ONE_WEEK_SECONDS}, stale-while-revalidate=${ONE_WEEK_SECONDS}`,
     );
-    res.setHeader("CDN-Cache-Control", `public, s-maxage=${ONE_DAY_SECONDS}`);
+    res.setHeader("CDN-Cache-Control", `public, s-maxage=${ONE_WEEK_SECONDS}`);
     res.setHeader("X-Snapshot-Generated-At", snapshot.generatedAt);
 
     return res.status(200).json(snapshot);

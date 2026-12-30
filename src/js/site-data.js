@@ -1,17 +1,16 @@
 /**
  * SiteData - cliente enxuto do snapshot do site.
  *
- * Todo o conteudo dinamico (perfil, tema, projetos, tecnologias e catalogo de
- * imagens) e calculado na Vercel e entregue pronto por /api/site-data, que fica
- * cacheado 23 horas na CDN. Aqui no navegador nao existe mais:
+ * Perfil/tema e conteudo do portfolio sao carregados por endpoints separados.
+ * A resposta leve do perfil permite aplicar a cor antes dos dados dos projetos.
  *
  *   - cache em localStorage/sessionStorage;
  *   - limite/orcamento de requisicoes ou "modo lite";
  *   - circuit breaker / periodo de espera apos falhas;
  *   - qualquer chamada direta a api.github.com.
  *
- * O navegador faz UMA requisicao por carregamento de pagina e reaproveita a
- * mesma Promise em memoria durante a sessao da pagina. Em hospedagem estatica
+ * O navegador faz duas requisicoes por carregamento de pagina e reaproveita as
+ * Promises em memoria durante a sessao. Em hospedagem estatica
  * (Live Server, abrir o index.html direto) a rota /api nao existe e o cliente
  * cai para o arquivo src/json/site-snapshot.json.
  */
@@ -66,6 +65,19 @@
     return DEFAULT_ENDPOINT;
   }
 
+  function getProfileEndpoint() {
+    const dataset = getBodyDataset();
+    if (typeof dataset.siteDataEndpoint === "string" &&
+        ["", "off"].includes(dataset.siteDataEndpoint.trim().toLowerCase())) return "";
+    const configured = dataset.profileThemeEndpoint;
+    if (typeof configured === "string") {
+      const value = configured.trim();
+      if (!value || value.toLowerCase() === "off") return "";
+      return value;
+    }
+    return "/api/profile-theme";
+  }
+
   function isValidSnapshot(data) {
     return Boolean(
       data &&
@@ -98,6 +110,16 @@
       );
     }
     data.source = "vercel";
+    return data;
+  }
+
+  async function loadProfileFromApi() {
+    const endpoint = getProfileEndpoint();
+    if (!endpoint) throw new Error("Endpoint de perfil desativado");
+    const data = await fetchJson(`${endpoint}?owner=${encodeURIComponent(getOwner())}`);
+    if (!data || data.__profileThemeError || !data.profile) {
+      throw new Error(data?.error || "Resposta invalida de /api/profile-theme");
+    }
     return data;
   }
 
@@ -169,6 +191,7 @@
   }
 
   let snapshotPromise = null;
+  let profilePromise = null;
 
   function load() {
     if (snapshotPromise) return snapshotPromise;
@@ -190,17 +213,35 @@
     return snapshotPromise;
   }
 
+  function loadProfile() {
+    if (profilePromise) return profilePromise;
+    const isFileProtocol = global.location && global.location.protocol === "file:";
+    profilePromise = (isFileProtocol
+      ? Promise.reject(new Error("API desativada em arquivo local"))
+      : loadProfileFromApi()).catch(async (error) => {
+      console.info(`[site-data] /api/profile-theme indisponivel (${error.message}); usando snapshot.`);
+      const snapshot = await load();
+      return { profile: snapshot.profile || null, theme: snapshot.theme || null };
+    });
+    return profilePromise;
+  }
+
+  // Dispara ambas as leituras ao carregar este modulo, sem esperar que os
+  // componentes do perfil ou dos projetos solicitem os dados.
+  loadProfile();
+  load();
+
   const SiteData = {
     /** Promise (unica por carregamento) com o snapshot completo. */
     get: load,
     load,
 
     profile() {
-      return load().then((snapshot) => snapshot.profile || null);
+      return loadProfile().then((data) => data.profile || null);
     },
 
     theme() {
-      return load().then((snapshot) => snapshot.theme || null);
+      return loadProfile().then((data) => data.theme || null);
     },
 
     projects() {
@@ -226,9 +267,18 @@
     },
 
     images() {
-      return load().then((snapshot) => {
+      return Promise.all([load(), loadProfile()]).then(([snapshot, profileData]) => {
         const catalog = snapshot.images || { images: {} };
-        return catalog.images || {};
+        const images = catalog.images || {};
+        const profileImage = images.profilePicture || images.profile;
+        if (profileImage && profileData.profile?.avatarUrl) {
+          const source = { src: profileData.profile.avatarUrl, type: "image/png" };
+          profileImage.sources = [...profileImage.sources.filter((item) =>
+            !/avatars\.githubusercontent\.com|blob\.vercel-storage\.com/.test(item.src)), source];
+          profileImage.fallback = source;
+          profileImage.render = profileImage.sources.length > 1 ? "picture" : "img";
+        }
+        return images;
       });
     },
 
