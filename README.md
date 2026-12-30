@@ -2,10 +2,9 @@
 
 ## Arquitetura de dados
 
-Perfil, projetos, tecnologias e a cor do tema (calculada a partir da imagem de
-perfil) são calculados na Vercel; o cron diário atualiza o snapshot do GitHub,
-incluindo tecnologias inferidas dos arquivos dos repositórios. A CDN da Vercel
-armazena o JSON e o navegador faz apenas uma leitura pronta por carregamento.
+Perfil e tema são entregues por uma rota leve; projetos e tecnologias vêm de
+uma segunda rota. O cron semanal atualiza os dados do GitHub e salva imagens de
+perfil e projetos no Vercel Blob. As duas respostas ficam cacheadas na CDN.
 
 Detalhes completos: **[ARQUITETURA.md](ARQUITETURA.md)**.
 
